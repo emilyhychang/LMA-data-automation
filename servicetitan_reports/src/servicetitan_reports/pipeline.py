@@ -675,22 +675,88 @@ def comparison_periods(
     start: date,
     end: date,
 ) -> list[tuple[str, date, date]]:
-    """Return the current, immediately previous, and prior-year periods."""
+    """Return current, previous, and matching prior-year broadcast weeks."""
 
     period_days = (end - start).days
     previous_end = start - timedelta(days=1)
     previous_start = previous_end - timedelta(days=period_days)
-    try:
-        last_year_start = start.replace(year=start.year - 1)
-        last_year_end = end.replace(year=end.year - 1)
-    except ValueError:
-        last_year_start = start.replace(year=start.year - 1, day=28)
-        last_year_end = end.replace(year=end.year - 1, day=28)
+    last_year_start = same_broadcast_week_last_year(start)
+    last_year_end = same_broadcast_week_last_year(end)
     return [
-        ("Current Period", start, end),
-        ("Previous Period", previous_start, previous_end),
-        ("Same Period Last Year", last_year_start, last_year_end),
+        (period_label("Current Period", start, end), start, end),
+        (
+            period_label("Previous Period", previous_start, previous_end),
+            previous_start,
+            previous_end,
+        ),
+        (
+            period_label(
+                "Same Period Last Year", last_year_start, last_year_end
+            ),
+            last_year_start,
+            last_year_end,
+        ),
     ]
+
+
+def broadcast_week(day: date) -> tuple[int, int]:
+    """Return the broadcast year and week from the supplied calendar convention."""
+
+    following_sunday = day + timedelta(days=6 - day.weekday())
+    broadcast_year = following_sunday.year
+    first_day = date(broadcast_year, 1, 1)
+    first_monday = first_day - timedelta(days=first_day.weekday())
+    week = (day - first_monday).days // 7 + 1
+    return broadcast_year, week
+
+
+def broadcast_week_start(broadcast_year: int, week: int) -> date:
+    """Return Monday for one numbered week in a broadcast year."""
+
+    first_day = date(broadcast_year, 1, 1)
+    first_monday = first_day - timedelta(days=first_day.weekday())
+    next_first_day = date(broadcast_year + 1, 1, 1)
+    next_first_monday = next_first_day - timedelta(
+        days=next_first_day.weekday()
+    )
+    weeks_in_year = (next_first_monday - first_monday).days // 7
+    if not 1 <= week <= weeks_in_year:
+        raise ValueError(
+            f"Broadcast year {broadcast_year} does not contain week {week}."
+        )
+    return first_monday + timedelta(weeks=week - 1)
+
+
+def same_broadcast_week_last_year(day: date) -> date:
+    """Map a date to the same weekday and broadcast week one year earlier."""
+
+    broadcast_year, week = broadcast_week(day)
+    return (
+        broadcast_week_start(broadcast_year - 1, week)
+        + timedelta(days=day.weekday())
+    )
+
+
+def broadcast_week_numbers(start: date, end: date) -> list[int]:
+    """Return ordered broadcast week numbers touched by an inclusive period."""
+
+    if end < start:
+        raise ValueError("Period end must be on or after period start.")
+    weeks: list[int] = []
+    cursor = start
+    while cursor <= end:
+        week = broadcast_week(cursor)[1]
+        if not weeks or weeks[-1] != week:
+            weeks.append(week)
+        cursor += timedelta(days=1)
+    return weeks
+
+
+def period_label(label: str, start: date, end: date) -> str:
+    """Add the period's broadcast week numbers to its display label."""
+
+    weeks = ", ".join(str(week) for week in broadcast_week_numbers(start, end))
+    return f"{label} ({weeks})"
 
 
 def stable_row_preference(

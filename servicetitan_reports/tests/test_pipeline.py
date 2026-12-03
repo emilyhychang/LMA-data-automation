@@ -11,7 +11,9 @@ sys.path.insert(0, str(PROJECT / "src"))
 
 from servicetitan_reports.pipeline import (
     analysis_csv_bytes,
+    broadcast_week,
     category_period_comparisons,
+    comparison_periods,
     categorized_csv_bytes,
     csv_bytes,
     ensure_categorized_csv_bytes,
@@ -28,6 +30,34 @@ from servicetitan_reports.pipeline import (
 
 
 class PipelineTest(unittest.TestCase):
+
+    def test_comparison_periods_use_matching_broadcast_weeks_last_year(self):
+        periods = comparison_periods(
+            date(2026, 11, 16), date(2026, 11, 29)
+        )
+
+        self.assertEqual(periods, [
+            (
+                "Current Period (47, 48)",
+                date(2026, 11, 16),
+                date(2026, 11, 29),
+            ),
+            (
+                "Previous Period (45, 46)",
+                date(2026, 11, 2),
+                date(2026, 11, 15),
+            ),
+            (
+                "Same Period Last Year (47, 48)",
+                date(2025, 11, 17),
+                date(2025, 11, 30),
+            ),
+        ])
+
+    def test_broadcast_week_matches_year_boundary_convention(self):
+        self.assertEqual(broadcast_week(date(2022, 12, 26)), (2023, 1))
+        self.assertEqual(broadcast_week(date(2023, 12, 31)), (2023, 53))
+        self.assertEqual(broadcast_week(date(2024, 1, 1)), (2024, 1))
 
     def test_canonical_reader_matches_cleaner_and_falls_back_for_legacy_rows(self):
         settings = load_settings(PROJECT / "config/settings.json")
@@ -391,7 +421,7 @@ class PipelineTest(unittest.TestCase):
             for period_date, count in [
                 ("09/21/2026", current),
                 ("09/07/2026", previous),
-                ("09/21/2025", last_year),
+                ("09/22/2025", last_year),
             ]:
                 master_rows.extend({
                     "Customer ID": f"{category}-{period_date}-{index}",
@@ -519,7 +549,7 @@ class PipelineTest(unittest.TestCase):
     def test_analysis_csv_starts_with_category_period_sections(self):
         comparisons = {
             category: [{
-                "Period": "Current Period",
+                "Period": "Current Period (37, 38)",
                 "Start": "2026-09-07",
                 "End": "2026-09-20",
                 "Records": records,
@@ -546,7 +576,7 @@ class PipelineTest(unittest.TestCase):
             "New Customers", "New Customer Gain/Loss", "Revenue",
         ])
         self.assertEqual(rows[2][0:6], [
-            "Current Period", "2026-09-07", "2026-09-20", "200", "126", "75",
+            "Current Period (37, 38)", "2026-09-07", "2026-09-20", "200", "126", "75",
         ])
         self.assertEqual(rows[4], ["Plumbing Period Comparison"])
         self.assertEqual(rows[8], ["Job Type Status Analysis"])
