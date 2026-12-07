@@ -111,8 +111,29 @@ class CompetitiveSpendTest(unittest.TestCase):
         self.assertIn("Share of Spend", download[0])
         self.assertEqual(
             {row["Period Type"] for row in download},
-            {"Monthly", "YTD"},
+            {"Monthly", "Quarterly", "YTD"},
         )
+
+    def test_quarterly_export_splits_year_and_quarter_boundaries(self):
+        contents = workbook_bytes([
+            ["TV-1", "SD", "A", "Parent A", "Home", 1, 10, 1, "Mar", 2028, "TV"],
+            ["TV-1", "SD", "A", "Parent A", "Home", 1, 30, 2, "Apr", 2028, "TV"],
+            ["TV-2", "SD", "B", "Parent B", "Home", 1, 70, 2, "Jun", 2028, "TV"],
+            ["TV-1", "SD", "A", "Parent A", "Home", 1, 90, 2, "Apr", 2027, "TV"],
+        ])
+        records = read_competitive_spend_workbook(contents).records
+        self.assertEqual(available_years(records), (2028, 2027))
+        export = csv.DictReader(io.StringIO(analysis_csv_bytes(records).decode()))
+        quarterly = [
+            (row["Period"], row["Name"], float(row["Spend"]), float(row["Share of Spend"]))
+            for row in export if row["Year"] == "2028"
+            and row["Breakdown"] == "Parent advertiser" and row["Period Type"] == "Quarterly"
+        ]
+        self.assertEqual(quarterly, [
+            ("Q1", "Parent A", 10, 1.0),
+            ("Q2", "Parent B", 70, 0.7),
+            ("Q2", "Parent A", 30, 0.3),
+        ])
 
     def test_rejects_workbook_without_detail_view(self):
         with self.assertRaisesRegex(ValueError, "Detail View"):
@@ -120,7 +141,7 @@ class CompetitiveSpendTest(unittest.TestCase):
                 workbook_bytes([], sheet_name="Other")
             )
 
-    def test_page_generates_six_charts_from_one_workbook(self):
+    def test_page_generates_quarterly_charts_from_one_workbook(self):
         with patch.object(st, "user", SimpleNamespace(
             is_logged_in=True,
             to_dict=lambda: {
@@ -139,8 +160,11 @@ class CompetitiveSpendTest(unittest.TestCase):
                 self.contents,
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )).run()
+            app.segmented_control(key="competitive_spend_period").set_value("Quarterly").run()
 
         self.assertFalse(app.exception)
+        self.assertEqual(app.selectbox(key="competitive_spend_quarter").value, 1)
+        self.assertEqual(app.metric[0].value, "$150")
         self.assertEqual(len(app.get("echarts_chart")), 8)
         self.assertEqual(
             [metric.label for metric in app.metric],

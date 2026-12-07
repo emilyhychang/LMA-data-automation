@@ -16,7 +16,9 @@ from servicetitan_reports.competitive_spend import (  # noqa: E402
     TARGET_MEDIA_TYPES,
     analysis_csv_bytes,
     available_months,
+    available_quarters,
     available_years,
+    calendar_quarter,
     chart_share_rows,
     period_label,
     read_competitive_spend_workbook,
@@ -74,6 +76,7 @@ def render_share_chart(
     heading: str,
     year: int,
     month: int | None,
+    quarter: int | None,
     period: str,
 ) -> None:
     rows = spend_share_rows(
@@ -82,6 +85,7 @@ def render_share_chart(
         dimension=dimension,
         year=year,
         month=month,
+        quarter=quarter,
     )
     st.write(f"**{heading}**")
     if not rows:
@@ -91,6 +95,17 @@ def render_share_chart(
     chart_rows = chart_share_rows(rows)
     st.echarts_chart(
         {
+            "toolbox": {
+                "feature": {
+                    "saveAsImage": {
+                        "type": "png",
+                        "title": "Download PNG",
+                        "name": f"{media_type} - {heading} - {period}",
+                        "pixelRatio": 3,
+                        "backgroundColor": "#ffffff",
+                    }
+                }
+            },
             "tooltip": {
                 "trigger": "item",
                 "formatter": "{b}<br/>${c} ({d}%)",
@@ -128,7 +143,7 @@ def render_share_chart(
         },
         width="stretch",
         height=480,
-        renderer="svg",
+        renderer="canvas",
         key=f"competitive-{media_type}-{dimension}",
         alt=f"{media_type} spend share by {heading.casefold()} for {period}",
     )
@@ -199,12 +214,13 @@ with controls:
     )
     view_mode = st.segmented_control(
         "Period",
-        ["YTD", "Monthly"],
+        ["YTD", "Quarterly", "Monthly"],
         default="YTD",
         key="competitive_spend_period",
     )
 
 months = available_months(dataset.records, selected_year)
+selected_quarter = None
 selected_month = None
 if view_mode == "Monthly":
     selected_month = st.selectbox(
@@ -214,10 +230,22 @@ if view_mode == "Monthly":
         key="competitive_spend_month",
     )
     selected_period = f"{MONTH_NAMES[selected_month - 1]} {selected_year}"
+elif view_mode == "Quarterly":
+    selected_quarter = st.selectbox(
+        "Quarter",
+        tuple(reversed(available_quarters(months))),
+        format_func=lambda value: f"Q{value}",
+        key="competitive_spend_quarter",
+    )
+    selected_period = f"Q{selected_quarter} {selected_year}"
 else:
     selected_period = period_label(selected_year, months)
 
-st.caption(selected_period)
+if selected_quarter is not None:
+    included = [MONTH_NAMES[m - 1] for m in months if calendar_quarter(m) == selected_quarter]
+    st.caption(f"{selected_period} · Months in workbook: {', '.join(included)}")
+else:
+    st.caption(selected_period)
 if dataset.blank_spend_rows:
     st.warning(
         f"{dataset.blank_spend_rows:,} Detail View row(s) have blank AdRev "
@@ -237,6 +265,7 @@ for column, media_type in zip(metric_columns, TARGET_MEDIA_TYPES):
         dimension="parent",
         year=selected_year,
         month=selected_month,
+        quarter=selected_quarter,
     )
     column.metric(
         f"{media_type} spend",
@@ -262,6 +291,7 @@ for media_type in TARGET_MEDIA_TYPES:
             heading="Parent advertiser",
             year=selected_year,
             month=selected_month,
+            quarter=selected_quarter,
             period=selected_period,
         )
     with outlet_column:
@@ -272,5 +302,6 @@ for media_type in TARGET_MEDIA_TYPES:
             heading="Media outlet",
             year=selected_year,
             month=selected_month,
+            quarter=selected_quarter,
             period=selected_period,
         )

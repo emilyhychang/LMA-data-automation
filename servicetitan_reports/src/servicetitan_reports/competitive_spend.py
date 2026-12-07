@@ -261,6 +261,14 @@ def available_months(
     }))
 
 
+def calendar_quarter(month: int) -> int:
+    return (month - 1) // 3 + 1
+
+
+def available_quarters(months: tuple[int, ...]) -> tuple[int, ...]:
+    return tuple(sorted({calendar_quarter(month) for month in months}))
+
+
 def spend_share_rows(
     records: tuple[CompetitiveSpendRecord, ...],
     *,
@@ -268,6 +276,7 @@ def spend_share_rows(
     dimension: str,
     year: int,
     month: int | None = None,
+    quarter: int | None = None,
 ) -> list[dict[str, object]]:
     """Aggregate spend and percentage share for one chart and table."""
 
@@ -279,6 +288,8 @@ def spend_share_rows(
         if record.media_type.casefold() != media_type.casefold():
             continue
         if record.year != year or (month is not None and record.month != month):
+            continue
+        if quarter is not None and calendar_quarter(record.month) != quarter:
             continue
         name = getattr(record, dimension).strip()
         if name:
@@ -328,7 +339,7 @@ def period_label(year: int, months: tuple[int, ...]) -> str:
 def analysis_csv_bytes(
     records: tuple[CompetitiveSpendRecord, ...],
 ) -> bytes:
-    """Export monthly and YTD spend shares for every requested breakdown."""
+    """Export monthly, quarterly, and year-to-date spend shares for every requested breakdown."""
 
     output = io.StringIO(newline="")
     columns = [
@@ -346,42 +357,31 @@ def analysis_csv_bytes(
     years = available_years(records)
     for year in sorted(years):
         months = available_months(records, year)
+        periods = [
+            ("YTD" if len(months) < 12 else "Annual", period_label(year, months), {}),
+            *(("Monthly", MONTH_NAMES[m - 1], {"month": m}) for m in months),
+            *(("Quarterly", f"Q{q}", {"quarter": q}) for q in available_quarters(months)),
+        ]
         for media_type in TARGET_MEDIA_TYPES:
             for dimension, breakdown in (
                 ("parent", "Parent advertiser"),
                 ("media_outlet", "Media outlet"),
             ):
-                for row in spend_share_rows(
-                    records,
-                    media_type=media_type,
-                    dimension=dimension,
-                    year=year,
-                ):
-                    writer.writerow({
-                        "Media Type": media_type,
-                        "Breakdown": breakdown,
-                        "Name": row["Name"],
-                        "Year": year,
-                        "Period Type": "YTD" if len(months) < 12 else "Annual",
-                        "Period": period_label(year, months),
-                        "Spend": f"{float(row['Spend']):.2f}",
-                        "Share of Spend": f"{float(row['Share of spend']):.6f}",
-                    })
-                for month in months:
+                for period_type, label, filters in periods:
                     for row in spend_share_rows(
                         records,
                         media_type=media_type,
                         dimension=dimension,
                         year=year,
-                        month=month,
+                        **filters,
                     ):
                         writer.writerow({
                             "Media Type": media_type,
                             "Breakdown": breakdown,
                             "Name": row["Name"],
                             "Year": year,
-                            "Period Type": "Monthly",
-                            "Period": MONTH_NAMES[month - 1],
+                            "Period Type": period_type,
+                            "Period": label,
                             "Spend": f"{float(row['Spend']):.2f}",
                             "Share of Spend": f"{float(row['Share of spend']):.6f}",
                         })
